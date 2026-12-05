@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0f1e">
+<meta name="description" content="Estimate π by throwing random darts at a square with an inscribed circle — a Monte Carlo simulation.">
+<title>Calculate PI via Monte Carlo Method</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230a0f1e'/%3E%3Ccircle cx='32' cy='32' r='24' fill='none' stroke='%233ddc84' stroke-width='4'/%3E%3Ctext x='32' y='43' font-size='30' text-anchor='middle' fill='%23ffd24d' font-family='serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0a0f1e;
+    --bg2: #0f1730;
+    --panel: #121b34;
+    --panel2: #17223f;
+    --line: #26345a;
+    --text: #e8edff;
+    --muted: #8f9cc0;
+    --accent: #ffd24d;      /* the original app's yellow-on-black */
+    --inside: #4c8dff;
+    --outside: #ff5a6a;
+    --oncircle: #ffe14d;
+    --circle: #3ddc84;
+    --good: #3ddc84;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --radius: 14px;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background:
+      radial-gradient(1200px 600px at 15% -10%, #1b2a5a 0%, transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, #2a1d4d 0%, transparent 55%),
+      var(--bg);
+    background-attachment: fixed;
+    overflow-x: hidden;
+    overflow-x: clip;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ── Header ───────────────────────────────────────── */
+  .top {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
+  }
+  .logo {
+    flex: none; width: 38px; height: 38px; border-radius: 10px;
+    display: grid; place-items: center;
+    background: linear-gradient(145deg, #1d2a52, #0d1430);
+    border: 1px solid var(--line);
+    font: 700 22px/1 Georgia, "Times New Roman", serif; color: var(--accent);
+  }
+  .titles { min-width: 0; flex: 1; }
+  .titles h1 { margin: 0; font-size: clamp(1rem, 3.6vw, 1.3rem); font-weight: 650; letter-spacing: .2px; line-height: 1.2; }
+  @media (max-width: 479px) {
+    .titles p { display: none; } .status { padding: 6px 9px; }
+  }
+  .titles p { margin: 0; color: var(--muted); font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status {
+    flex: none; display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 11px; border-radius: 999px; font-size: .8rem; font-weight: 600;
+    background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+  }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .status[data-state="running"] { color: var(--good); border-color: #23573f; }
+  .status[data-state="running"] .dot { background: var(--good); animation: pulse 1.2s ease-in-out infinite; }
+  .status[data-state="paused"] { color: var(--accent); border-color: #5a4a1c; }
+  .status[data-state="paused"] .dot { background: var(--accent); }
+  .status[data-state="done"] { color: #9fc3ff; border-color: #2c4373; }
+  .status[data-state="done"] .dot { background: #9fc3ff; }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+  .help-btn {
+    flex: none; width: 44px; height: 44px; border-radius: 50%;
+    background: var(--panel); border: 1px solid var(--line); color: var(--accent);
+    font-weight: 700; font-size: 1.15rem;
+  }
+  .help-btn:hover { background: var(--panel2); }
+
+  /* ── Layout (phone first) ─────────────────────────── */
+  .app {
+    display: grid; gap: 12px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "hero" "plot" "actions" "progress" "stats" "settings" "chart";
+    padding: 0 max(14px, env(safe-area-inset-right)) calc(18px + var(--safe-b)) max(14px, env(safe-area-inset-left));
+    max-width: 1700px; margin: 0 auto;
+  }
+  .card {
+    background: linear-gradient(180deg, rgba(23,34,63,.92), rgba(18,27,52,.92));
+    border: 1px solid var(--line); border-radius: var(--radius);
+    min-width: 0;
+  }
+  .card h2 { margin: 0 0 10px; font-size: .76rem; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); font-weight: 650; }
+
+  /* π read-out */
+  .hero { grid-area: hero; padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .hero .lbl { grid-column: 1 / -1; font-size: .76rem; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); font-weight: 650; }
+  .pi-est { font: 700 clamp(2.1rem, 10vw, 3.3rem)/1.05 var(--mono); letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pi-est .match { color: var(--good); }
+  .pi-est .rest { color: var(--text); }
+  .pi-est .blank { color: #3a4870; }
+  .pi-side { display: flex; flex-wrap: wrap; gap: 2px 16px; font-family: var(--mono); font-size: .82rem; color: var(--muted); line-height: 1.5; }
+  .pi-side b { color: var(--text); font-weight: 600; }
+  .pi-side .err b { color: var(--accent); }
+
+  /* the dart board */
+  .plot-wrap { grid-area: plot; padding: 10px; }
+  .plot {
+    position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden;
+    background-color: #060a16;
+    background-image:
+      linear-gradient(rgba(120,140,200,.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(120,140,200,.07) 1px, transparent 1px);
+    background-size: 10% 10%; background-position: -1px -1px;
+    touch-action: manipulation; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #dots { image-rendering: pixelated; }
+  .plot-hint {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    padding: 10px 16px; border-radius: 999px; font-weight: 600; font-size: .9rem;
+    background: rgba(10,15,30,.78); border: 1px solid var(--line); color: var(--text);
+    pointer-events: none; white-space: nowrap; transition: opacity .25s;
+  }
+  .plot-hint[hidden] { display: block; opacity: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 4px 2px; font-size: .82rem; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+  .sw.in { background: var(--inside); } .sw.out { background: var(--outside); } .sw.on { background: var(--oncircle); }
+  .sw.ring { background: transparent; border: 2px solid var(--circle); border-radius: 50%; }
+
+  /* buttons */
+  .actions {
+    grid-area: actions; display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 8px; padding: 10px;
+    position: sticky; bottom: 0; z-index: 5;
+    padding-bottom: calc(10px + var(--safe-b));
+    background: rgba(18,27,52,.9);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    box-shadow: 0 -8px 24px rgba(0,0,0,.35);
+  }
+  .btn {
+    min-height: 50px; border-radius: 11px; border: 1px solid #3a3a1a; padding: 4px 8px;
+    background: #000; color: var(--accent); font-weight: 650; font-size: clamp(.9rem, 3.9vw, 1rem);
+    transition: transform .12s, background-color .15s, box-shadow .2s;
+    line-height: 1.15; overflow-wrap: anywhere;
+  }
+  .btn:hover { background: #15130a; }
+  .btn:active { transform: scale(.97); }
+  .btn.primary { background: linear-gradient(180deg, #ffdc63, #f4b81c); color: #1a1300; border-color: #f4b81c; box-shadow: 0 4px 18px rgba(255,200,40,.25); }
+  .btn.primary:hover { background: linear-gradient(180deg, #ffe37f, #f8c235); }
+  .btn.primary.is-running { background: linear-gradient(180deg, #2a3f75, #1d2d58); color: #fff; border-color: #3c5698; box-shadow: none; }
+  .btn kbd { display: none; }
+
+  /* progress */
+  .progress { grid-area: progress; padding: 12px 14px; }
+  .bar { height: 10px; border-radius: 99px; background: #0b1226; border: 1px solid var(--line); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--inside), var(--circle)); transition: width .3s linear; }
+  .prog-row { display: flex; justify-content: space-between; gap: 10px; margin-top: 7px; font: .8rem var(--mono); color: var(--muted); flex-wrap: wrap; }
+  .rm-note { display: none; margin-top: 6px; font-size: .78rem; color: var(--muted); }
+
+  /* stats */
+  .stats { grid-area: stats; padding: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+  .stat { background: #0d1530; border: 1px solid #1f2b4d; border-radius: 10px; padding: 9px 11px; min-width: 0; }
+  .stat .k { font-size: .74rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .stat .v { font: 600 clamp(.95rem, 3.8vw, 1.12rem)/1.3 var(--mono); color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; min-height: 1.3em; }
+  .stat.ref .v { color: var(--text); }
+
+  /* settings */
+  .settings { grid-area: settings; padding: 14px; display: grid; gap: 12px; }
+  .field label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 5px; }
+  .field .row { display: flex; gap: 8px; align-items: center; }
+  .field input, .field select {
+    width: 100%; min-height: 46px; border-radius: 10px; padding: 0 12px;
+    background: #000; color: var(--accent); border: 1px solid #3a3a1a;
+    font-family: var(--mono); font-size: 1rem;
+  }
+  .field select { appearance: none; -webkit-appearance: none; font-family: inherit; padding-right: 34px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--accent) 50%), linear-gradient(135deg, var(--accent) 50%, transparent 50%);
+    background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
+  .field select option { background: #000; color: var(--accent); }
+  .modspeed { flex: none; min-width: 74px; text-align: right; font: .9rem var(--mono); color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { min-height: 36px; padding: 0 12px; border-radius: 99px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); font: .85rem var(--mono); }
+  .chip:hover { border-color: var(--accent); }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-size: .84rem; color: var(--muted); cursor: pointer; }
+  .check b { color: var(--text); font-weight: 600; }
+  .check input { flex: none; width: 22px; height: 22px; margin: 1px 0 0; accent-color: #f4b81c; cursor: pointer; }
+
+  /* convergence chart */
+  .chart { grid-area: chart; padding: 14px; }
+  .chart-box { position: relative; width: 100%; height: clamp(170px, 42vw, 240px); }
+  .chart-box canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: .78rem; color: var(--muted); }
+  .chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .ln { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
+  .ln.est { border-color: var(--accent); } .ln.pi { border-color: var(--good); border-top-style: dashed; }
+  .band { width: 16px; height: 10px; background: rgba(76,141,255,.25); border-radius: 2px; display: inline-block; }
+
+  footer { grid-column: 1 / -1; text-align: center; color: #5d6a90; font-size: .78rem; padding: 4px 0 0; }
+
+  /* ── Tablet: wider single column ──────────────────── */
+  @media (min-width: 600px) {
+    .plot-wrap { padding: 14px; }
+    .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .btn kbd { display: inline; font: .72rem var(--mono); opacity: .65; margin-left: 6px; }
+  }
+
+  /* ── Desktop / landscape tablet: plot left, panel right ── */
+  @media (min-width: 900px) {
+    .app {
+      grid-template-columns: auto minmax(330px, 430px);
+      grid-template-rows: repeat(6, auto) 1fr;
+      grid-template-areas:
+        "plot hero"
+        "plot actions"
+        "plot progress"
+        "plot stats"
+        "plot settings"
+        "plot chart"
+        "plot .";
+      justify-content: center; align-items: start; gap: 12px 16px;
+    }
+    .plot-wrap { width: min(calc(100vh - 86px), calc(100vw - 430px - 60px)); width: min(calc(100dvh - 86px), calc(100vw - 430px - 60px)); min-width: 420px; position: sticky; top: 10px; }
+    .actions { position: static; box-shadow: none; padding-bottom: 10px; background: linear-gradient(180deg, rgba(23,34,63,.92), rgba(18,27,52,.92)); }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .chart-box { height: 190px; }
+    .stats, .settings, .chart, .progress { padding: 12px 14px; }
+  }
+
+  /* ── Dialogs ──────────────────────────────────────── */
+  dialog {
+    width: min(540px, calc(100% - 28px)); max-height: calc(100dvh - 40px);
+    border: 1px solid var(--line); border-radius: 16px; padding: 0;
+    background: #10182f; color: var(--text); box-shadow: 0 30px 80px rgba(0,0,0,.6);
+  }
+  dialog::backdrop { background: rgba(3,6,15,.72); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  .dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #10182f; }
+  .dlg-head h2 { margin: 0; font-size: 1.05rem; }
+  .dlg-close { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); font-size: 1.2rem; }
+  .dlg-body { padding: 6px 16px 16px; font-size: .92rem; }
+  .dlg-body h3 { font-size: .78rem; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 16px 0 8px; }
+  .keys { width: 100%; border-collapse: collapse; }
+  .keys td { padding: 7px 4px; border-bottom: 1px solid #1d2846; vertical-align: top; }
+  .keys td:first-child { white-space: nowrap; width: 1%; padding-right: 14px; }
+  kbd { display: inline-block; min-width: 1.7em; padding: 2px 7px; border-radius: 6px; border: 1px solid #3a4870; border-bottom-width: 2px; background: #0b1226; font: .82rem var(--mono); text-align: center; color: var(--accent); }
+  .math { font-family: Georgia, "Times New Roman", serif; font-size: 1.05rem; color: var(--accent); }
+
+  .exit-screen {
+    position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+    background: rgba(5,8,18,.94); text-align: center;
+  }
+  .exit-screen[hidden] { display: none; }
+  .exit-screen .box { max-width: 420px; }
+  .exit-screen h2 { margin: 0 0 8px; font-size: 1.4rem; }
+  .exit-screen p { color: var(--muted); margin: 0 0 18px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translateX(-50%);
+    z-index: 40; max-width: calc(100% - 32px);
+    padding: 11px 16px; border-radius: 12px; background: #1b2747; border: 1px solid #3c5698; color: var(--text);
+    font-weight: 600; box-shadow: 0 12px 30px rgba(0,0,0,.5);
+    transition: opacity .2s, transform .2s;
+  }
+  .toast.err { background: #3a1420; border-color: #7a2a3c; color: #ffd6dc; }
+  .toast[hidden] { display: block; opacity: 0; pointer-events: none; transform: translate(-50%, 8px); }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ── Reduced motion: keep the simulation visibly working,
+        but update in calm steps and drop decorative movement ── */
+  @media (prefers-reduced-motion: reduce) {
+    .status[data-state="running"] .dot { animation: none; box-shadow: 0 0 0 3px rgba(61,220,132,.25); }
+    .btn, .toast, .plot-hint { transition: none; }
+    .btn:active { transform: none; }
+    .bar > i { transition: none; }
+    .rm-note { display: block; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="logo" aria-hidden="true">π</div>
+  <div class="titles">
+    <h1>Calculate π via Monte Carlo</h1>
+    <p>Throw random darts · count the hits · π ≈ 4 × inside ÷ total</p>
+  </div>
+  <div class="status" id="status" data-state="idle" role="status" aria-live="polite"><span class="dot"></span><span id="statusText">Ready</span></div>
+  <button class="help-btn" id="helpBtn" type="button" aria-label="Help and controls (?)" title="Help (?)">?</button>
+</header>
+
+<main class="app">
+
+  <section class="card hero" aria-label="Pi estimate">
+    <div class="lbl">π estimate</div>
+    <div class="pi-est" id="piEst" aria-live="off"><span class="blank">—</span></div>
+    <div class="pi-side">
+      <div>true π <b>3.141592653</b></div>
+      <div class="err">error <b id="errAbs">—</b></div>
+      <div><span id="errRel">—</span></div>
+    </div>
+  </section>
+
+  <section class="card plot-wrap" aria-label="Dart board">
+    <div class="plot" id="plot" title="Tap or click to run / pause">
+      <canvas id="dots" aria-hidden="true"></canvas>
+      <canvas id="overlay" aria-hidden="true"></canvas>
+      <div class="plot-hint" id="plotHint">Tap to throw darts</div>
+    </div>
+    <div class="legend">
+      <span><i class="sw in"></i>In circle</span>
+      <span><i class="sw out"></i>Out of circle</span>
+      <span><i class="sw on"></i>On circle</span>
+      <span><i class="sw ring"></i>Unit circle</span>
+    </div>
+  </section>
+
+  <section class="card actions" aria-label="Controls">
+    <button class="btn primary" id="btnRun" type="button">Run Simulation<kbd>Space</kbd></button>
+    <button class="btn" id="btnClear" type="button">Clear Screen<kbd>C</kbd></button>
+    <button class="btn" id="btnExit" type="button">Exit<kbd>Q</kbd></button>
+  </section>
+
+  <section class="card progress" aria-label="Progress">
+    <div class="bar" role="progressbar" aria-label="Simulation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barWrap"><i id="bar"></i></div>
+    <div class="prog-row"><span id="progPct">0%</span><span id="progEta">—</span></div>
+    <div class="rm-note" id="rmNote">Reduced motion is on: the board and numbers refresh in calm steps (at most once a second). The simulation still runs at full speed.</div>
+  </section>
+
+  <section class="card stats" aria-label="Statistics">
+    <h2>Counts</h2>
+    <div class="grid">
+      <div class="stat"><div class="k">Iterations</div><div class="v" id="lblIterations"></div></div>
+      <div class="stat"><div class="k">Iterations/Sec</div><div class="v" id="lblIterPerSec"></div></div>
+      <div class="stat"><div class="k"><i class="sw in"></i>In Circle</div><div class="v" id="lblInCircle"></div></div>
+      <div class="stat"><div class="k"><i class="sw out"></i>Out of Circle</div><div class="v" id="lblOutOfCircle"></div></div>
+      <div class="stat"><div class="k"><i class="sw on"></i>On Circle</div><div class="v" id="lblOnCircle"></div></div>
+      <div class="stat"><div class="k">Time</div><div class="v" id="lblTotTime"></div></div>
+      <div class="stat"><div class="k">PI</div><div class="v" id="lblMyPI"></div></div>
+      <div class="stat ref"><div class="k">Real π</div><div class="v">3.141592653</div></div>
+    </div>
+  </section>
+
+  <section class="card settings" aria-label="Settings">
+    <div class="field">
+      <label for="txtNumIterations"># Iterations</label>
+      <input id="txtNumIterations" type="text" inputmode="numeric" enterkeyhint="go" autocomplete="off" spellcheck="false" value="100,000,000">
+      <div class="chips" role="group" aria-label="Iteration presets">
+        <button class="chip" type="button" data-n="100000">100K</button>
+        <button class="chip" type="button" data-n="1000000">1M</button>
+        <button class="chip" type="button" data-n="10000000">10M</button>
+        <button class="chip" type="button" data-n="100000000">100M</button>
+        <button class="chip" type="button" data-n="1000000000">1B</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="cmbSpeed">Speed <span style="opacity:.7">(how often the screen updates)</span></label>
+      <div class="row">
+        <select id="cmbSpeed"></select>
+        <span class="modspeed" id="lblModSpeed">50 ms</span>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="chkWarm" checked>
+      <span><b>Slow start</b> — throw the first darts slowly so you can watch them land, then speed up to full speed. Untick to run flat out from the first dart, like the original app.</span></label>
+  </section>
+
+  <section class="card chart" aria-label="Convergence chart">
+    <h2>Convergence</h2>
+    <div class="chart-box"><canvas id="chart" role="img" aria-label="Chart of the pi estimate against number of darts"></canvas></div>
+    <div class="chart-legend">
+      <span><i class="ln est"></i>estimate</span>
+      <span><i class="ln pi"></i>π</span>
+      <span><i class="band"></i>expected spread ±2σ = ±3.28/√n</span>
+    </div>
+  </section>
+
+  <footer>Press <kbd>?</kbd> for controls · tap the board to run or pause</footer>
+</main>
+
+<dialog id="helpDlg" aria-labelledby="helpTitle">
+  <div class="dlg-head">
+    <h2 id="helpTitle">How it works &amp; controls</h2>
+    <button class="dlg-close" type="button" id="helpClose" aria-label="Close help">✕</button>
+  </div>
+  <div class="dlg-body">
+    <p>Random darts land uniformly in a 2 × 2 square. The circle inside has radius 1, so the chance a dart lands inside it is
+      <span class="math">π / 4</span>. Therefore <span class="math">π ≈ 4 × (in circle) ÷ (total darts)</span>.
+      The error shrinks roughly like <span class="math">1/√n</span>: 100× more darts gives about one more correct digit.</p>
+
+    <h3>Buttons &amp; mouse / touch</h3>
+    <table class="keys">
+      <tr><td><b>Run Simulation</b></td><td>Start a new run. While running it becomes <b>Pause</b>; when paused it becomes <b>Resume</b>.</td></tr>
+      <tr><td><b>Clear Screen</b></td><td>Stop and wipe the board, counts and chart.</td></tr>
+      <tr><td><b>Exit</b></td><td>Stop the simulation and close the page (or show a stopped screen if the browser won’t close the tab).</td></tr>
+      <tr><td><b>Tap / click board</b></td><td>Run, pause or resume.</td></tr>
+      <tr><td><b># Iterations</b></td><td>How many darts to throw (commas added as you type). Presets: 100K – 1B.</td></tr>
+      <tr><td><b>Slow start</b></td><td>New: begins at about 60 darts a second and doubles every ¾ s, so you can see darts land before it hits full speed.</td></tr>
+      <tr><td><b>Speed</b></td><td>How often the screen refreshes: Very Slow 5 s · Slow 2 s · Fast 500 ms · Very Fast 250 ms · Light Speed 100 ms · Ludicrous Speed 50 ms. The darts are thrown at full speed in the background either way.</td></tr>
+    </table>
+
+    <h3>Keyboard</h3>
+    <table class="keys">
+      <tr><td><kbd>Space</kbd> / <kbd>R</kbd></td><td>Run / Pause / Resume</td></tr>
+      <tr><td><kbd>Enter</kbd></td><td>In the # Iterations box: start the run</td></tr>
+      <tr><td><kbd>C</kbd></td><td>Clear Screen</td></tr>
+      <tr><td><kbd>Q</kbd></td><td>Exit</td></tr>
+      <tr><td><kbd>1</kbd> – <kbd>6</kbd></td><td>Speed: Very Slow … Ludicrous Speed</td></tr>
+      <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Speed one step slower / faster</td></tr>
+      <tr><td><kbd>W</kbd></td><td>Slow start on / off</td></tr>
+      <tr><td><kbd>?</kbd></td><td>Show this help</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Close this help</td></tr>
+      <tr><td><kbd>Tab</kbd></td><td>Move between buttons and fields (as in the original Windows app)</td></tr>
+    </table>
+
+    <h3>Colours</h3>
+    <p style="margin:0"><i class="sw in"></i> inside the circle &nbsp; <i class="sw out"></i> outside &nbsp; <i class="sw on"></i> within a hair of the circle line (|x²+y²−1| &lt; 0.001; still counted as in or out by which side it’s on).</p>
+  </div>
+</dialog>
+
+<div class="exit-screen" id="exitScreen" hidden>
+  <div class="box">
+    <h2>Simulation stopped</h2>
+    <p>The browser didn’t let this page close itself. You can close this tab now, or go back to the simulation.</p>
+    <button class="btn primary" id="btnBack" type="button">Back to the simulation</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="alert" hidden></div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ── Constants (mirrors Form1.vb) ─────────────────────────
+  const PI = Math.PI;
+  const PI_TEXT = "3.141592653589793";
+  const SIGMA1 = Math.sqrt(PI * (4 - PI));           // std-dev of one 4·Bernoulli(π/4) sample ≈ 1.642
+  const SPEEDS = [
+    ["Very Slow", 5000], ["Slow", 2000], ["Fast", 500],
+    ["Very Fast", 250], ["Light Speed", 100], ["Ludicrous Speed", 50]
+  ];
+  const REDUCED_MIN_INTERVAL = 1000;                  // stepped refresh under reduced motion
+  const SLICE_MS = 10;                                // work per scheduler slice (keeps UI responsive)
+  const nf = new Intl.NumberFormat("en-US");
+
+  // ── Elements ─────────────────────────────────────────────
+  const $ = (id) => document.getElementById(id);
+  const plot = $("plot"), dotsCv = $("dots"), overCv = $("overlay"), chartCv = $("chart");
+  const dotsCtx = dotsCv.getContext("2d");
+  const overCtx = overCv.getContext("2d");
+  const chartCtx = chartCv.getContext("2d");
+  const txtNum = $("txtNumIterations"), cmbSpeed = $("cmbSpeed");
+  const btnRun = $("btnRun"), btnClear = $("btnClear"), btnExit = $("btnExit");
+  const L = {
+    iter: $("lblIterations"), ips: $("lblIterPerSec"), inC: $("lblInCircle"),
+    outC: $("lblOutOfCircle"), onC: $("lblOnCircle"), time: $("lblTotTime"), pi: $("lblMyPI")
+  };
+
+  // ── Pixel colours (little-endian RGBA packed into Uint32) ─
+  const rgba = (r, g, b) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  const COL_IN = rgba(76, 141, 255), COL_OUT = rgba(255, 90, 106), COL_ON = rgba(255, 225, 77);
+
+  // ── Simulation state ─────────────────────────────────────
+  const S = {
+    running: false, paused: false, total: 0,
+    n: 0, inside: 0, outside: 0, on: 0,
+    startedAt: 0, pausedTotal: 0, pausedAt: 0,
+    lastTickN: 0, lastTickT: 0, ips: 0,
+    nextCp: 10, histN: [], histE: [],
+    dirty: false, finishedAt: 0, warm: true, warming: false
+  };
+  let N = 1000, img = null, buf = null;
+  let uiTimer = 0, speedIdx = 5;
+  const reduceMQ = window.matchMedia ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+
+  // ── Bitmap (the "dart board") ────────────────────────────
+  function allocBitmap() {
+    const css = plot.clientWidth || 600;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    N = Math.max(400, Math.min(1600, Math.round(css * dpr)));
+    dotsCv.width = N; dotsCv.height = N;
+    img = dotsCtx.createImageData(N, N);
+    buf = new Uint32Array(img.data.buffer);
+    dotsCtx.putImageData(img, 0, 0);
+  }
+
+  function drawOverlay() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(overCv.clientWidth * dpr));
+    if (overCv.width !== w) { overCv.width = w; overCv.height = w; }
+    const c = overCtx, s = w, r = s / 2;
+    c.clearRect(0, 0, s, s);
+    // axes
+    c.strokeStyle = "rgba(160,180,230,.22)"; c.lineWidth = Math.max(1, dpr);
+    c.setLineDash([4 * dpr, 4 * dpr]);
+    c.beginPath(); c.moveTo(r, 0); c.lineTo(r, s); c.moveTo(0, r); c.lineTo(s, r); c.stroke();
+    c.setLineDash([]);
+    // unit circle (green, as in the original)
+    c.strokeStyle = "rgba(61,220,132,.9)"; c.lineWidth = 1.5 * dpr;
+    c.beginPath(); c.arc(r, r, r - c.lineWidth / 2, 0, Math.PI * 2); c.stroke();
+    // square border
+    c.strokeStyle = "rgba(200,210,240,.55)"; c.lineWidth = 2 * dpr;
+    c.strokeRect(c.lineWidth / 2, c.lineWidth / 2, s - c.lineWidth, s - c.lineWidth);
+    // axis labels
+    c.fillStyle = "rgba(160,180,230,.55)";
+    c.font = `${Math.round(11 * dpr)}px ui-monospace, Consolas, monospace`;
+    c.textBaseline = "top"; c.textAlign = "left";
+    c.fillText("−1", 6 * dpr, r + 4 * dpr);
+    c.textAlign = "right"; c.fillText("1", s - 6 * dpr, r + 4 * dpr);
+    c.fillText("1", r - 4 * dpr, 6 * dpr);
+    c.textBaseline = "bottom"; c.fillText("−1", r - 4 * dpr, s - 6 * dpr);
+  }
+
+  // ── The Monte Carlo loop (runs in short slices so the page stays responsive)
+  const channel = new MessageChannel();
+  let loopPending = false;
+  function runSlice() { loopPending = false; slice(); }
+  channel.port1.onmessage = runSlice;
+  function schedule(delay) {
+    if (loopPending) return;
+    loopPending = true;
+    if (delay) setTimeout(runSlice, delay); else channel.port2.postMessage(0);
+  }
+
+  // Slow start: the dart rate begins at WARM_R0 per second and doubles every WARM_T s,
+  // so you can watch single darts land before it reaches full speed (~15 s later).
+  const WARM_R0 = 60, WARM_T = 0.75, BIG_DOTS_UNTIL = 30000;
+  function warmCap() {
+    if (!S.warm) return Infinity;
+    const t = elapsedMs() / 1000;
+    return Math.floor(WARM_R0 * WARM_T / Math.LN2 * (Math.pow(2, t / WARM_T) - 1)) + 1;
+  }
+  function block(b, size, px, py, r, col) {
+    const x0 = Math.max(0, px - r), x1 = Math.min(size - 1, px + r);
+    const y0 = Math.max(0, py - r), y1 = Math.min(size - 1, py + r);
+    for (let y = y0; y <= y1; y++) b.fill(col, y * size + x0, y * size + x1 + 1);
+  }
+
+  function slice() {
+    if (!S.running || S.paused) return;
+    const t0 = performance.now();
+    const b = buf, size = N, half = N * 0.5, max = N - 1, total = S.total;
+    const histN = S.histN, histE = S.histE;
+    let n = S.n, inC = S.inside, outC = S.outside, onC = S.on, cp = S.nextCp;
+    const cap = Math.min(total, warmCap());
+    S.warming = cap < total;
+    const r = n < BIG_DOTS_UNTIL ? Math.max(1, Math.round(N / 400)) : 0;   // bigger dots while sparse
+    for (;;) {
+      const stop = Math.min(cap, n + 40000);
+      while (n < stop) {
+        const x = Math.random() * 2 - 1;
+        const y = Math.random() * 2 - 1;
+        const d = x * x + y * y;
+        let px = ((x + 1) * half) | 0; if (px > max) px = max;
+        let py = ((1 - y) * half) | 0; if (py > max) py = max;
+        let col;
+        if (Math.abs(d - 1) < 0.001) {        // "on circle" band (yellow), as in Form1.vb
+          onC++;
+          if (d < 1) inC++; else outC++;        // counted on its true side so π isn't biased
+          col = COL_ON;
+        } else if (d < 1) {
+          inC++; col = COL_IN;
+        } else {
+          outC++; col = COL_OUT;
+        }
+        if (r) block(b, size, px, py, r, col); else b[py * size + px] = col;
+        n++;
+        if (n === cp) {                          // log-spaced samples for the convergence chart
+          histN.push(n); histE.push(4 * inC / n);
+          cp = Math.max(cp + 1, Math.round(cp * 1.045));
+        }
+      }
+      if (n >= cap || performance.now() - t0 > SLICE_MS) break;
+    }
+    if (n !== S.n) S.dirty = true;
+    S.n = n; S.inside = inC; S.outside = outC; S.on = onC; S.nextCp = cp;
+    if (n >= total) finish(); else schedule(n >= cap ? 16 : 0);
+  }
+
+  // ── UI refresh (the original TmrUIUpdate) ────────────────
+  function effectiveInterval() {
+    const ms = SPEEDS[speedIdx][1];
+    return reduceMQ.matches ? Math.max(ms, REDUCED_MIN_INTERVAL) : ms;
+  }
+  function restartTimer() {
+    clearInterval(uiTimer); uiTimer = 0;
+    if (S.running) uiTimer = setInterval(tick, effectiveInterval());
+    updateModSpeed();
+  }
+  function updateModSpeed() {
+    const ms = SPEEDS[speedIdx][1], eff = effectiveInterval();
+    $("lblModSpeed").textContent = eff !== ms ? `${ms} ms*` : `${ms} ms`;
+    $("lblModSpeed").title = eff !== ms ? `Reduced motion: refreshing every ${eff} ms` : "";
+  }
+
+  function elapsedMs() {
+    if (!S.startedAt) return 0;
+    const end = S.finishedAt || performance.now();
+    const pausedNow = S.paused ? end - S.pausedAt : 0;
+    return end - S.startedAt - S.pausedTotal - pausedNow;
+  }
+  function fmtTime(ms) {   // ddd.hh:mm:ss, like the original
+    let s = Math.floor(ms / 1000);
+    const d = Math.floor(s / 86400); s -= d * 86400;
+    const h = Math.floor(s / 3600); s -= h * 3600;
+    const m = Math.floor(s / 60); s -= m * 60;
+    const p = (v, n = 2) => String(v).padStart(n, "0");
+    return `${p(d, 3)}.${p(h)}:${p(m)}:${p(s)}`;
+  }
+  function fmtDur(sec) {
+    if (!isFinite(sec) || sec < 0) return "—";
+    if (sec < 1) return "<1 s";
+    if (sec < 60) return Math.round(sec) + " s";
+    if (sec < 3600) return Math.floor(sec / 60) + " min " + Math.round(sec % 60) + " s";
+    return Math.floor(sec / 3600) + " h " + Math.round((sec % 3600) / 60) + " min";
+  }
+  function compact(v) {
+    const f = (x, d) => x.toFixed(x >= 10 ? 0 : 1).replace(/\.0$/, "") + d;
+    if (v >= 1e9) return f(v / 1e9, "B");
+    if (v >= 1e6) return f(v / 1e6, "M");
+    if (v >= 1e3) return f(v / 1e3, "K");
+    return String(v);
+  }
+
+  function tick() {
+    const now = performance.now();
+    if (S.lastTickT) {
+      const dt = (now - S.lastTickT) / 1000;
+      if (dt > 0) S.ips = Math.round((S.n - S.lastTickN) / dt);
+    }
+    S.lastTickN = S.n; S.lastTickT = now;
+    render();
+  }
+
+  function render() {
+    if (S.dirty && img) { dotsCtx.putImageData(img, 0, 0); S.dirty = false; }
+    const n = S.n;
+    L.iter.textContent = nf.format(n);
+    L.ips.textContent = S.running ? nf.format(S.paused ? 0 : S.ips) : (S.ips ? nf.format(S.ips) : "");
+    L.inC.textContent = nf.format(S.inside);
+    L.outC.textContent = nf.format(S.outside);
+    L.onC.textContent = nf.format(S.on);
+    L.time.textContent = fmtTime(elapsedMs());
+    if (n > 0) {
+      const est = 4 * S.inside / n;
+      L.pi.textContent = est.toFixed(6);
+      renderHero(est);
+    }
+    // progress
+    const pct = S.total ? Math.min(100, n / S.total * 100) : 0;
+    $("bar").style.width = pct.toFixed(2) + "%";
+    $("barWrap").setAttribute("aria-valuenow", pct.toFixed(0));
+    $("progPct").textContent = `${pct < 10 && pct > 0 ? pct.toFixed(2) : pct.toFixed(1)}% · ${compact(n)} / ${compact(S.total)} darts`;
+    let eta = "—";
+    if (S.running && !S.paused && S.warming) eta = "slow start · speeding up";
+    else if (S.running && !S.paused && S.ips > 0) eta = "ETA " + fmtDur((S.total - n) / S.ips);
+    else if (S.paused) eta = "paused";
+    else if (!S.running && n >= S.total && n > 0) eta = "done in " + fmtDur(elapsedMs() / 1000);
+    $("progEta").textContent = eta;
+    if (S.running && !S.paused) setStatus("running", window.innerWidth < 480 ? "Running" : `Running · ${compact(S.ips)}/s`);
+    drawChart();
+  }
+
+  function renderHero(est) {
+    const s = est.toFixed(6);
+    let k = 0;
+    while (k < s.length && s[k] === PI_TEXT[k]) k++;
+    // toFixed rounds the last digit; don't count a rounded-up digit as a match
+    if (k === s.length && est.toFixed(7).slice(0, -1) !== s) k--;
+    const pe = $("piEst");
+    pe.innerHTML = `<span class="match">${s.slice(0, k)}</span><span class="rest">${s.slice(k)}</span>`;
+    const err = est - PI;
+    $("errAbs").textContent = (err >= 0 ? "+" : "−") + Math.abs(err).toFixed(6);
+    const digits = Math.max(0, k - 1);  // decimal digits matching (excluding "3" and ".")
+    $("errRel").textContent = `${(Math.abs(err) / PI * 100).toFixed(4)}% · ${digits > 0 ? digits - 1 : 0} decimals right`;
+  }
+
+  function clearLabels() {
+    for (const k in L) L[k].textContent = "";
+    $("piEst").innerHTML = '<span class="blank">—</span>';
+    $("errAbs").textContent = "—"; $("errRel").textContent = "—";
+    $("bar").style.width = "0%"; $("barWrap").setAttribute("aria-valuenow", "0");
+    $("progPct").textContent = "0%"; $("progEta").textContent = "—";
+  }
+
+  // ── Convergence chart ────────────────────────────────────
+  function drawChart() {
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(1, Math.round(chartCv.clientWidth * dpr)), H = Math.max(1, Math.round(chartCv.clientHeight * dpr));
+    if (chartCv.width !== W || chartCv.height !== H) { chartCv.width = W; chartCv.height = H; }
+    const c = chartCtx;
+    c.clearRect(0, 0, W, H);
+    const padL = 58 * dpr, padR = 10 * dpr, padT = 10 * dpr, padB = 24 * dpr;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const hn = S.histN, he = S.histE;
+    const total = Math.max(S.total || 1e8, 100);
+    const lx0 = 1, lx1 = Math.log10(total);
+    // y range: zoom in as the run converges
+    let R = 0.6;
+    if (hn.length) {
+      const nNow = S.n || hn[hn.length - 1];
+      const from = Math.max(10, nNow / 1000);
+      let m = 0;
+      for (let i = 0; i < hn.length; i++) if (hn[i] >= from) m = Math.max(m, Math.abs(he[i] - PI), 2 * SIGMA1 / Math.sqrt(hn[i]));
+      if (S.n) m = Math.max(m, Math.abs(4 * S.inside / S.n - PI));
+      R = Math.min(1, Math.max(0.0004, m * 1.25));
+    }
+    const X = (n) => padL + (Math.log10(n) - lx0) / (lx1 - lx0) * pw;
+    const Y = (v) => padT + (1 - (v - (PI - R)) / (2 * R)) * ph;
+    const clampY = (y) => Math.max(padT, Math.min(padT + ph, y));
+
+    c.save();
+    c.font = `${Math.round(10.5 * dpr)}px ui-monospace, Consolas, monospace`;
+    // grid + x labels (powers of ten)
+    c.strokeStyle = "rgba(120,140,200,.13)"; c.lineWidth = 1;
+    c.fillStyle = "rgba(143,156,192,.9)"; c.textAlign = "center"; c.textBaseline = "top";
+    const step = (lx1 - lx0) > 6 ? 2 : 1;
+    for (let p = Math.ceil(lx0); p <= Math.floor(lx1); p += step) {
+      const x = X(Math.pow(10, p));
+      c.beginPath(); c.moveTo(x, padT); c.lineTo(x, padT + ph); c.stroke();
+      c.fillText(compact(Math.pow(10, p)), x, padT + ph + 5 * dpr);
+    }
+    // y labels
+    c.textAlign = "right"; c.textBaseline = "middle";
+    const dec = R < 0.002 ? 5 : R < 0.02 ? 4 : R < 0.2 ? 3 : 2;
+    for (const v of [PI - R, PI - R / 2, PI, PI + R / 2, PI + R]) {
+      const y = Y(v);
+      c.beginPath(); c.moveTo(padL, y); c.lineTo(padL + pw, y); c.stroke();
+      c.fillText(v.toFixed(dec), padL - 6 * dpr, y);
+    }
+    // clip to plot area
+    c.beginPath(); c.rect(padL, padT, pw, ph); c.clip();
+    // ±2σ band
+    c.fillStyle = "rgba(76,141,255,.18)";
+    c.beginPath();
+    const pts = 80;
+    for (let i = 0; i <= pts; i++) { const n = Math.pow(10, lx0 + (lx1 - lx0) * i / pts); c.lineTo(X(n), clampY(Y(PI + 2 * SIGMA1 / Math.sqrt(n)))); }
+    for (let i = pts; i >= 0; i--) { const n = Math.pow(10, lx0 + (lx1 - lx0) * i / pts); c.lineTo(X(n), clampY(Y(PI - 2 * SIGMA1 / Math.sqrt(n)))); }
+    c.closePath(); c.fill();
+    // π line
+    c.strokeStyle = "#3ddc84"; c.lineWidth = 1.5 * dpr; c.setLineDash([6 * dpr, 4 * dpr]);
+    c.beginPath(); c.moveTo(padL, Y(PI)); c.lineTo(padL + pw, Y(PI)); c.stroke(); c.setLineDash([]);
+    // estimate
+    if (hn.length) {
+      c.strokeStyle = "#ffd24d"; c.lineWidth = 1.8 * dpr; c.lineJoin = "round";
+      c.beginPath();
+      for (let i = 0; i < hn.length; i++) { const x = X(hn[i]), y = clampY(Y(he[i])); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+      if (S.n > hn[hn.length - 1]) c.lineTo(X(S.n), clampY(Y(4 * S.inside / S.n)));
+      c.stroke();
+      const xe = X(Math.max(S.n, hn[hn.length - 1])), ye = clampY(Y(S.n ? 4 * S.inside / S.n : he[he.length - 1]));
+      c.fillStyle = "#ffd24d"; c.beginPath(); c.arc(xe, ye, 3.5 * dpr, 0, Math.PI * 2); c.fill();
+    } else {
+      c.fillStyle = "rgba(143,156,192,.7)"; c.textAlign = "center"; c.textBaseline = "middle";
+      c.font = `${Math.round(12 * dpr)}px system-ui, sans-serif`;
+      c.fillText("Run the simulation to watch the estimate settle on π", padL + pw / 2, padT + ph * 0.3);
+    }
+    c.restore();
+  }
+
+  // ── Controls (Run / Pause / Resume, Clear, Exit) ─────────
+  function parseIterations() {
+    const raw = txtNum.value.replace(/[,\s_]/g, "");
+    if (!/^\d+$/.test(raw)) return NaN;
+    const v = Number(raw);
+    return v >= 1 && v <= Number.MAX_SAFE_INTEGER ? v : NaN;
+  }
+
+  function setStatus(state, text) {
+    const el = $("status");
+    if (el.dataset.state !== state) el.dataset.state = state;
+    if ($("statusText").textContent !== text) $("statusText").textContent = text;
+  }
+  function setRunButton(label, running) {
+    btnRun.firstChild.nodeValue = label;
+    btnRun.classList.toggle("is-running", running);
+  }
+  function setHint(text) {
+    const h = $("plotHint");
+    if (text) { h.textContent = text; h.hidden = false; } else h.hidden = true;
+  }
+
+  function runPauseResume() {
+    if (!S.running) {
+      const total = parseIterations();
+      if (isNaN(total)) { toast("Invalid number entered.", true); txtNum.focus(); return; }
+      start(total);
+    } else if (S.paused) {
+      S.paused = false;
+      S.pausedTotal += performance.now() - S.pausedAt;
+      S.lastTickT = performance.now(); S.lastTickN = S.n;
+      setRunButton("Pause", true); setHint("");
+      setStatus("running", "Running");
+      schedule();
+    } else {
+      S.paused = true; S.pausedAt = performance.now();
+      setRunButton("Resume", false); setHint("Paused · tap to resume");
+      setStatus("paused", "Paused");
+      render();
+    }
+  }
+
+  function start(total) {
+    allocBitmap();                       // a fresh board each run, like the original
+    Object.assign(S, {
+      running: true, paused: false, total,
+      n: 0, inside: 0, outside: 0, on: 0,
+      startedAt: performance.now(), pausedTotal: 0, pausedAt: 0, finishedAt: 0,
+      lastTickN: 0, lastTickT: performance.now(), ips: 0,
+      nextCp: 10, histN: [], histE: [], dirty: true,
+      warm: $("chkWarm").checked, warming: false
+    });
+    setRunButton("Pause", true); setHint("");
+    setStatus("running", "Running");
+    restartTimer();
+    schedule();
+  }
+
+  function finish() {
+    S.running = false; S.paused = false; S.finishedAt = performance.now();
+    if (S.n) { S.histN.push(S.n); S.histE.push(4 * S.inside / S.n); }
+    clearInterval(uiTimer); uiTimer = 0;
+    const el = elapsedMs() / 1000;
+    if (el > 0) S.ips = Math.round(S.n / el);
+    render();
+    setRunButton("Run Simulation", false);
+    setStatus("done", "Done");
+    setHint("");
+  }
+
+  function stopAndReset() {
+    S.running = false; S.paused = false;
+    clearInterval(uiTimer); uiTimer = 0;
+    Object.assign(S, { n: 0, inside: 0, outside: 0, on: 0, total: 0, startedAt: 0, finishedAt: 0, ips: 0, histN: [], histE: [], dirty: false });
+    if (buf) { buf.fill(0); dotsCtx.putImageData(img, 0, 0); }
+    setRunButton("Run Simulation", false);
+  }
+
+  function clearScreen() {
+    stopAndReset();
+    clearLabels();
+    drawChart();
+    setStatus("idle", "Ready");
+    setHint("Tap to throw darts");
+  }
+
+  function exitApp() {
+    stopAndReset();
+    clearLabels(); drawChart();
+    setStatus("idle", "Stopped");
+    try { window.close(); } catch (e) { /* ignore */ }
+    setTimeout(() => { if (!window.closed) $("exitScreen").hidden = false; $("btnBack").focus(); }, 150);
+  }
+
+  let toastTimer = 0;
+  function toast(msg, isError) {
+    const t = $("toast");
+    t.textContent = msg; t.hidden = false; t.classList.toggle("err", !!isError);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+
+  // ── # Iterations box: comma formatting while typing (FormatTextBoxNumber)
+  function formatIterBox() {
+    const v = txtNum.value, caret = txtNum.selectionStart ?? v.length;
+    const digitsBefore = v.slice(0, caret).replace(/\D/g, "").length;
+    const digits = v.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+    if (!digits) { txtNum.value = ""; return; }
+    const out = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    txtNum.value = out;
+    let pos = 0, seen = 0;
+    while (pos < out.length && seen < digitsBefore) { if (/\d/.test(out[pos])) seen++; pos++; }
+    try { txtNum.setSelectionRange(pos, pos); } catch (e) { /* not focused */ }
+  }
+
+  // ── Speed combo ──────────────────────────────────────────
+  for (const [name, ms] of SPEEDS) {
+    const o = document.createElement("option");
+    o.value = name; o.textContent = name; cmbSpeed.appendChild(o);
+  }
+  function setSpeed(i) {
+    speedIdx = Math.max(0, Math.min(SPEEDS.length - 1, i));
+    cmbSpeed.selectedIndex = speedIdx;
+    restartTimer();
+  }
+
+  // ── Wire up events ───────────────────────────────────────
+  btnRun.addEventListener("click", runPauseResume);
+  btnClear.addEventListener("click", clearScreen);
+  btnExit.addEventListener("click", exitApp);
+  $("btnBack").addEventListener("click", () => { $("exitScreen").hidden = true; setStatus("idle", "Ready"); setHint("Tap to throw darts"); btnRun.focus(); });
+  plot.addEventListener("click", runPauseResume);
+  cmbSpeed.addEventListener("change", () => setSpeed(cmbSpeed.selectedIndex));
+  $("chkWarm").addEventListener("change", () => { S.warm = $("chkWarm").checked; });
+  txtNum.addEventListener("input", formatIterBox);
+  txtNum.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); if (!S.running) runPauseResume(); } });
+  document.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
+    txtNum.value = nf.format(Number(b.dataset.n));
+  }));
+
+  const helpDlg = $("helpDlg");
+  const openHelp = () => { if (!helpDlg.open) { if (helpDlg.showModal) helpDlg.showModal(); else helpDlg.setAttribute("open", ""); } };
+  const closeHelp = () => { if (helpDlg.close) helpDlg.close(); else helpDlg.removeAttribute("open"); };
+  $("helpBtn").addEventListener("click", openHelp);
+  $("helpClose").addEventListener("click", closeHelp);
+  helpDlg.addEventListener("click", (e) => { if (e.target === helpDlg) closeHelp(); });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (helpDlg.open) { if (e.key === "Escape") { e.preventDefault(); closeHelp(); } return; }
+    if (!$("exitScreen").hidden) { if (e.key === "Escape") $("btnBack").click(); return; }
+    const t = e.target, tag = t && t.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    const onButton = tag === "BUTTON";
+    switch (e.key) {
+      case "?": e.preventDefault(); openHelp(); break;
+      case " ": case "Spacebar":
+        if (onButton) return;       // let a focused button activate itself
+        e.preventDefault(); runPauseResume(); break;
+      case "r": case "R": e.preventDefault(); runPauseResume(); break;
+      case "c": case "C": e.preventDefault(); clearScreen(); break;
+      case "q": case "Q": e.preventDefault(); exitApp(); break;
+      case "w": case "W": e.preventDefault(); $("chkWarm").checked = !$("chkWarm").checked; S.warm = $("chkWarm").checked; toast("Slow start " + (S.warm ? "on" : "off")); break;
+      case "[": e.preventDefault(); setSpeed(speedIdx - 1); break;
+      case "]": e.preventDefault(); setSpeed(speedIdx + 1); break;
+      default:
+        if (e.key >= "1" && e.key <= "6") { e.preventDefault(); setSpeed(Number(e.key) - 1); }
+    }
+  });
+
+  // reduced-motion can change while the page is open
+  const onMotionChange = () => { restartTimer(); };
+  if (reduceMQ.addEventListener) reduceMQ.addEventListener("change", onMotionChange);
+  else if (reduceMQ.addListener) reduceMQ.addListener(onMotionChange);
+
+  // keep the overlay and chart crisp on resize / rotation
+  const ro = new ResizeObserver(() => { drawOverlay(); drawChart(); });
+  ro.observe(plot); ro.observe(chartCv);
+
+  // ── Start-up (Form1_Load) ────────────────────────────────
+  txtNum.value = "100,000,000";
+  allocBitmap();
+  setSpeed(5);                 // "Ludicrous Speed"
+  clearLabels();
+  drawOverlay();
+  drawChart();
+
+  // expose a tiny read-only hook for testing/debugging in the console
+  window.__piSim = { get state() { return { n: S.n, inside: S.inside, outside: S.outside, on: S.on, running: S.running, paused: S.paused, estimate: S.n ? 4 * S.inside / S.n : null }; } };
+})();
+</script>
+</body>
+</html>
