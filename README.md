@@ -29,8 +29,8 @@ Darts inside the circle are blue and darts outside are red. Darts within a hair 
 | **Exit** | Stops the simulation and closes the page, or shows a "stopped" screen if the browser won't close the tab. |
 | **Tap / click the board** | Run, pause or resume. |
 | **# Iterations** | How many darts to throw (commas are added as you type). Presets: 100K, 1M, 10M, 100M, 1B. |
-| **Speed** | How often the screen refreshes: Very Slow 5 s, Slow 2 s, Fast 500 ms, Very Fast 250 ms, Light Speed 100 ms, Ludicrous Speed 50 ms. The darts are thrown at full speed either way. |
-| **Slow start** | Starts at about 60 darts a second and doubles every ¾ s, so you can watch darts land before it reaches full speed. |
+| **Speed** | How many darts are thrown each second: Very Slow 100, Slow 1,000, Fast 20,000, Very Fast 250,000, Light Speed 4 million, Ludicrous Speed as fast as your device can go. You can change it while it runs. |
+| **Slow start** | Starts at about 60 darts a second and doubles every ¾ s, until it reaches the chosen Speed, so you can watch the first darts land. |
 
 | Key | Action |
 |---|---|
@@ -44,7 +44,7 @@ Darts inside the circle are blue and darts outside are red. Darts within a hair 
 | `?` | Show help |
 | `Esc` | Close help |
 
-If your device has **Reduce motion** turned on, the board and numbers refresh in calm one-second steps while the simulation keeps running at full speed.
+If your device has **Reduce motion** turned on, the board and numbers refresh in calm one-second steps while the simulation keeps running at the chosen Speed.
 
 ## About
 

@@ -123,7 +123,6 @@
     -webkit-tap-highlight-color: transparent;
   }
   .plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  #dots { image-rendering: pixelated; }
   .plot-hint {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
     padding: 10px 16px; border-radius: 999px; font-weight: 600; font-size: .9rem;
@@ -363,14 +362,14 @@
       </div>
     </div>
     <div class="field">
-      <label for="cmbSpeed">Speed <span style="opacity:.7">(how often the screen updates)</span></label>
+      <label for="cmbSpeed">Speed <span style="opacity:.7">(darts thrown per second)</span></label>
       <div class="row">
         <select id="cmbSpeed"></select>
-        <span class="modspeed" id="lblModSpeed">50 ms</span>
+        <span class="modspeed" id="lblModSpeed">max</span>
       </div>
     </div>
     <label class="check"><input type="checkbox" id="chkWarm" checked>
-      <span><b>Slow start</b> — throw the first darts slowly so you can watch them land, then speed up to full speed. Untick to run flat out from the first dart, like the original app.</span></label>
+      <span><b>Slow start</b> — throw the first darts slowly so you can watch them land, then speed up to the chosen Speed.</span></label>
   </section>
 
   <section class="card chart" aria-label="Convergence chart">
@@ -403,8 +402,8 @@
       <tr><td><b>Exit</b></td><td>Stop the simulation and close the page (or show a stopped screen if the browser won’t close the tab).</td></tr>
       <tr><td><b>Tap / click board</b></td><td>Run, pause or resume.</td></tr>
       <tr><td><b># Iterations</b></td><td>How many darts to throw (commas added as you type). Presets: 100K – 1B.</td></tr>
-      <tr><td><b>Slow start</b></td><td>New: begins at about 60 darts a second and doubles every ¾ s, so you can see darts land before it hits full speed.</td></tr>
-      <tr><td><b>Speed</b></td><td>How often the screen refreshes: Very Slow 5 s · Slow 2 s · Fast 500 ms · Very Fast 250 ms · Light Speed 100 ms · Ludicrous Speed 50 ms. The darts are thrown at full speed in the background either way.</td></tr>
+      <tr><td><b>Slow start</b></td><td>Begins at about 60 darts a second and doubles every ¾ s until it reaches the chosen Speed, so you can see the first darts land.</td></tr>
+      <tr><td><b>Speed</b></td><td>How many darts are thrown each second: Very Slow 100 · Slow 1,000 · Fast 20,000 · Very Fast 250,000 · Light Speed 4 million · Ludicrous Speed as fast as your device can go. You can change it while it runs.</td></tr>
     </table>
 
     <h3>Keyboard</h3>
@@ -444,10 +443,12 @@
   const PI = Math.PI;
   const PI_TEXT = "3.141592653589793";
   const SIGMA1 = Math.sqrt(PI * (4 - PI));           // std-dev of one 4·Bernoulli(π/4) sample ≈ 1.642
+  // Speed = how many darts are thrown per second (Ludicrous = as fast as the computer can go)
   const SPEEDS = [
-    ["Very Slow", 5000], ["Slow", 2000], ["Fast", 500],
-    ["Very Fast", 250], ["Light Speed", 100], ["Ludicrous Speed", 50]
+    ["Very Slow", 100], ["Slow", 1000], ["Fast", 20000],
+    ["Very Fast", 250000], ["Light Speed", 4000000], ["Ludicrous Speed", Infinity]
   ];
+  const REFRESH_MS = 50;                              // screen refresh while running
   const REDUCED_MIN_INTERVAL = 1000;                  // stepped refresh under reduced motion
   const SLICE_MS = 10;                                // work per scheduler slice (keeps UI responsive)
   const nf = new Intl.NumberFormat("en-US");
@@ -476,7 +477,7 @@
     startedAt: 0, pausedTotal: 0, pausedAt: 0,
     lastTickN: 0, lastTickT: 0, ips: 0,
     nextCp: 10, histN: [], histE: [],
-    dirty: false, finishedAt: 0, warm: true, warming: false
+    dirty: false, finishedAt: 0, warm: true, warming: false, segN: 0, segT: 0
   };
   let N = 1000, img = null, buf = null;
   let uiTimer = 0, speedIdx = 5;
@@ -486,7 +487,7 @@
   function allocBitmap() {
     const css = plot.clientWidth || 600;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    N = Math.max(400, Math.min(1600, Math.round(css * dpr)));
+    N = Math.max(400, Math.min(2048, Math.round(css * dpr)));   // one dart = one screen pixel
     dotsCv.width = N; dotsCv.height = N;
     img = dotsCtx.createImageData(N, N);
     buf = new Uint32Array(img.data.buffer);
@@ -533,17 +534,19 @@
 
   // Slow start: the dart rate begins at WARM_R0 per second and doubles every WARM_T s,
   // so you can watch single darts land before it reaches full speed (~15 s later).
-  const WARM_R0 = 60, WARM_T = 0.75, BIG_DOTS_UNTIL = 30000;
+  const WARM_R0 = 60, WARM_T = 0.75;
   function warmCap() {
     if (!S.warm) return Infinity;
     const t = elapsedMs() / 1000;
     return Math.floor(WARM_R0 * WARM_T / Math.LN2 * (Math.pow(2, t / WARM_T) - 1)) + 1;
   }
-  function block(b, size, px, py, r, col) {
-    const x0 = Math.max(0, px - r), x1 = Math.min(size - 1, px + r);
-    const y0 = Math.max(0, py - r), y1 = Math.min(size - 1, py + r);
-    for (let y = y0; y <= y1; y++) b.fill(col, y * size + x0, y * size + x1 + 1);
+  // Speed limit: darts allowed so far at the chosen rate (restarts when the speed is changed)
+  function rateCap() {
+    const rate = SPEEDS[speedIdx][1];
+    if (!isFinite(rate)) return Infinity;
+    return Math.floor(S.segN + (elapsedMs() / 1000 - S.segT) * rate) + 1;
   }
+  function restartRateSegment() { S.segN = S.n; S.segT = elapsedMs() / 1000; }
 
   function slice() {
     if (!S.running || S.paused) return;
@@ -551,9 +554,9 @@
     const b = buf, size = N, half = N * 0.5, max = N - 1, total = S.total;
     const histN = S.histN, histE = S.histE;
     let n = S.n, inC = S.inside, outC = S.outside, onC = S.on, cp = S.nextCp;
-    const cap = Math.min(total, warmCap());
-    S.warming = cap < total;
-    const r = n < BIG_DOTS_UNTIL ? Math.max(1, Math.round(N / 400)) : 0;   // bigger dots while sparse
+    const wc = warmCap(), rc = rateCap();
+    const cap = Math.min(total, wc, rc);
+    S.warming = wc < Math.min(total, rc);
     for (;;) {
       const stop = Math.min(cap, n + 40000);
       while (n < stop) {
@@ -572,7 +575,7 @@
         } else {
           outC++; col = COL_OUT;
         }
-        if (r) block(b, size, px, py, r, col); else b[py * size + px] = col;
+        b[py * size + px] = col;
         n++;
         if (n === cp) {                          // log-spaced samples for the convergence chart
           histN.push(n); histE.push(4 * inC / n);
@@ -588,8 +591,7 @@
 
   // ── UI refresh (the original TmrUIUpdate) ────────────────
   function effectiveInterval() {
-    const ms = SPEEDS[speedIdx][1];
-    return reduceMQ.matches ? Math.max(ms, REDUCED_MIN_INTERVAL) : ms;
+    return reduceMQ.matches ? REDUCED_MIN_INTERVAL : REFRESH_MS;
   }
   function restartTimer() {
     clearInterval(uiTimer); uiTimer = 0;
@@ -597,9 +599,9 @@
     updateModSpeed();
   }
   function updateModSpeed() {
-    const ms = SPEEDS[speedIdx][1], eff = effectiveInterval();
-    $("lblModSpeed").textContent = eff !== ms ? `${ms} ms*` : `${ms} ms`;
-    $("lblModSpeed").title = eff !== ms ? `Reduced motion: refreshing every ${eff} ms` : "";
+    const rate = SPEEDS[speedIdx][1];
+    $("lblModSpeed").textContent = isFinite(rate) ? compact(rate) + "/s" : "max";
+    $("lblModSpeed").title = isFinite(rate) ? `${nf.format(rate)} darts per second` : "As fast as this device can go";
   }
 
   function elapsedMs() {
@@ -816,7 +818,7 @@
       startedAt: performance.now(), pausedTotal: 0, pausedAt: 0, finishedAt: 0,
       lastTickN: 0, lastTickT: performance.now(), ips: 0,
       nextCp: 10, histN: [], histE: [], dirty: true,
-      warm: $("chkWarm").checked, warming: false
+      warm: $("chkWarm").checked, warming: false, segN: 0, segT: 0
     });
     setRunButton("Pause", true); setHint("");
     setStatus("running", "Running");
@@ -887,6 +889,7 @@
     o.value = name; o.textContent = name; cmbSpeed.appendChild(o);
   }
   function setSpeed(i) {
+    if (S.running) restartRateSegment();
     speedIdx = Math.max(0, Math.min(SPEEDS.length - 1, i));
     cmbSpeed.selectedIndex = speedIdx;
     restartTimer();
